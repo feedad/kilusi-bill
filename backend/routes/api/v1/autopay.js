@@ -2,6 +2,8 @@ const express = require('express');
 const router = express.Router();
 const crypto = require('crypto');
 const bcrypt = require('bcrypt');
+const path = require('path');
+const fs = require('fs');
 const autopayEngine = require('../../../services/autopay-engine');
 const autopayService = require('../../../services/autopay-service');
 const { query } = require('../../../config/database');
@@ -124,6 +126,17 @@ router.post('/mobile/pair', async (req, res) => {
     logger.error('[AutopayRoute] Mobile pair error:', error);
     return res.status(500).json({ success: false, message: 'Internal server error' });
   }
+});
+
+// ============================================================================
+// 1c. PUBLIC APK DOWNLOAD
+// ============================================================================
+router.get('/download', (req, res) => {
+  const apkPath = path.join(__dirname, '../../../public/kilusi-autopay.apk');
+  if (!fs.existsSync(apkPath)) {
+    return res.status(404).json({ success: false, message: 'File APK belum tersedia' });
+  }
+  return res.download(apkPath, 'kilusi-autopay.apk');
 });
 
 // Legacy callback (HMAC verified, for backward compatibility)
