@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const crypto = require('crypto');
+const bcrypt = require('bcrypt');
 const autopayEngine = require('../../../services/autopay-engine');
 const autopayService = require('../../../services/autopay-service');
 const { query } = require('../../../config/database');
@@ -39,6 +40,89 @@ router.post(['/inbound', '/mobile/inbound'], async (req, res) => {
     }
     logger.error('[AutopayRoute] Inbound processing error:', error);
     return res.status(500).json({ success: false, message: error.message || 'Internal server error' });
+  }
+});
+
+// ============================================================================
+// 1b. MOBILE LOGIN PAIRING (PUBLIC - USERNAME & PASSWORD -> PERMANENT API KEY)
+// ============================================================================
+router.post('/mobile/pair', async (req, res) => {
+  try {
+    const { username, password, device_name } = req.body || {};
+    if (!username || !password) {
+      return res.status(400).json({
+        success: false,
+        message: 'Username dan password wajib diisi',
+      });
+    }
+
+    const cleanUsername = String(username).trim();
+    let authedUser = null;
+
+    const userRes = await query(
+      `SELECT id, username, password, role FROM users WHERE username = $1 LIMIT 1`,
+      [cleanUsername]
+    );
+
+    if (userRes.rows.length > 0) {
+      const user = userRes.rows[0];
+      const valid = await bcrypt.compare(String(password), user.password);
+      if (valid) {
+        authedUser = { id: user.id, username: user.username, role: user.role };
+      }
+    } else if (
+      process.env.ADMIN_USERNAME &&
+      process.env.ADMIN_PASSWORD &&
+      cleanUsername === process.env.ADMIN_USERNAME &&
+      String(password) === process.env.ADMIN_PASSWORD
+    ) {
+      authedUser = { id: 0, username: cleanUsername, role: 'admin' };
+    }
+
+    if (!authedUser) {
+      return res.status(401).json({
+        success: false,
+        message: 'Username atau password salah',
+      });
+    }
+
+    const suffix = device_name && String(device_name).trim() ? String(device_name).trim() : 'Android';
+    const finalDeviceName = `${authedUser.username} - ${suffix}`;
+
+    const existingDev = await query(
+      `SELECT id, device_name, api_key FROM autopay_devices WHERE device_name = $1 LIMIT 1`,
+      [finalDeviceName]
+    );
+
+    let deviceRow;
+    if (existingDev.rows.length > 0) {
+      deviceRow = existingDev.rows[0];
+    } else {
+      const apiKey = 'ap_live_' + crypto.randomBytes(8).toString('hex');
+      const secret = crypto.randomBytes(12).toString('hex');
+      const insertDev = await query(
+        `INSERT INTO autopay_devices (device_name, api_key, secret, created_at)
+         VALUES ($1, $2, $3, NOW())
+         RETURNING id, device_name, api_key`,
+        [finalDeviceName, apiKey, secret]
+      );
+      deviceRow = insertDev.rows[0];
+    }
+
+    logger.info(`[AutopayRoute] Mobile paired for ${authedUser.username} (${finalDeviceName})`);
+    return res.json({
+      success: true,
+      data: {
+        device_id: deviceRow.id,
+        device_name: deviceRow.device_name,
+        api_key: deviceRow.api_key,
+        username: authedUser.username,
+        role: authedUser.role,
+      },
+    });
+  } catch (error) {
+    logger.error('[AutopayRoute] Mobile pair error:', error);
+    return res.status(500).json({ success: false, message: 'Internal server error' });
   }
 });
 
