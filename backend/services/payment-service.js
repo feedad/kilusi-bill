@@ -188,10 +188,24 @@ async function processPaymentAfterVerification({
 
     // 7. Accounting transaction
     try {
+        let accountingMethodLabel = methodLabel;
+        if (methodLabel.startsWith('bank_') || methodLabel.startsWith('ewallet_')) {
+            let ps = await getSetting('payment_settings');
+            if (typeof ps === 'string') { try { ps = JSON.parse(ps); } catch (e) {} }
+            const prefix = methodLabel.startsWith('bank_') ? 'bank_' : 'ewallet_';
+            const id = methodLabel.replace(prefix, '');
+            const all = [...(ps?.bank_accounts || ps?.bankAccounts || []), ...(ps?.ewallets || ps?.eWallets || [])];
+            const found = all.find(b => String(b.id) === String(id));
+            if (found) {
+                accountingMethodLabel = found.bankName || found.bank_name
+                    ? `${found.bankName || found.bank_name} - ${found.accountNumber || found.account_number || ''}`
+                    : `${found.provider || 'E-Wallet'}${found.phoneNumber ? ` - ${found.phoneNumber}` : ''}`;
+            }
+        }
         await createAccountingTransaction(
             'revenue',
             parseFloat(amount),
-            `Pembayaran tagihan #${invoiceId} dari ${customerName || 'Unknown'} (${methodLabel})`,
+            `Pembayaran tagihan #${invoiceId} dari ${customerName || 'Unknown'} (${accountingMethodLabel})`,
             'payment',
             paymentId
         );

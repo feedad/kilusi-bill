@@ -1005,6 +1005,83 @@ router.post('/support', chatbotAuth, async (req, res) => {
 // PAYMENT PROOF ENDPOINTS
 // ────────────────────────────────────────────────────────────
 
+function resolveDestinationAccount(payload = {}) {
+    const destBank = payload.destination_bank ? String(payload.destination_bank).trim() : null;
+    const rawNum = payload.destination_account_number || payload.destination_account || null;
+    const destNumber = rawNum ? String(rawNum).trim() : null;
+    const rawName = payload.destination_account_name || payload.destination_name || null;
+    const destName = rawName ? String(rawName).trim() : null;
+
+    if (!destBank && !destNumber && !destName) {
+        return null;
+    }
+
+    const norm = (val) => String(val || '').replace(/[\s\-]/g, '').toLowerCase();
+    const targetNum = norm(destNumber);
+    const targetBank = norm(destBank);
+
+    let matchedMethod = null;
+    let displayLabel = null;
+
+    try {
+        const { getSetting } = require('../../../config/settingsManager');
+        const raw = getSetting('payment_settings', '');
+        const settings = typeof raw === 'string' ? JSON.parse(raw || '{}') : (raw || {});
+        const bankAccounts = settings.bank_accounts || settings.bankAccounts || [];
+        const ewallets = settings.ewallets || settings.eWallets || [];
+
+        if (targetNum) {
+            const foundBank = bankAccounts.find(acc => norm(acc.accountNumber || acc.account_number) === targetNum);
+            if (foundBank) {
+                const bName = foundBank.bankName || foundBank.bank_name || destBank || 'Bank';
+                const bNum = foundBank.accountNumber || foundBank.account_number || destNumber;
+                matchedMethod = foundBank.id ? `bank_${foundBank.id}` : `${bName} - ${bNum}`;
+                displayLabel = `${bName} - ${bNum}`;
+            } else {
+                const foundWallet = ewallets.find(w => norm(w.phoneNumber || w.phone_number) === targetNum);
+                if (foundWallet) {
+                    const wName = foundWallet.provider || destBank || 'E-Wallet';
+                    const wNum = foundWallet.phoneNumber || foundWallet.phone_number || destNumber;
+                    matchedMethod = foundWallet.id ? `ewallet_${foundWallet.id}` : `${wName} - ${wNum}`;
+                    displayLabel = `${wName} - ${wNum}`;
+                }
+            }
+        } else if (targetBank && destName) {
+            const targetOwner = norm(destName);
+            const foundBank = bankAccounts.find(acc =>
+                norm(acc.bankName || acc.bank_name) === targetBank &&
+                norm(acc.accountName || acc.account_name) === targetOwner
+            );
+            if (foundBank) {
+                const bName = foundBank.bankName || foundBank.bank_name || destBank;
+                const bNum = foundBank.accountNumber || foundBank.account_number || '';
+                matchedMethod = foundBank.id ? `bank_${foundBank.id}` : `${bName}${bNum ? ` - ${bNum}` : ''}`;
+                displayLabel = `${bName}${bNum ? ` - ${bNum}` : ''}`;
+            }
+        }
+    } catch (e) {
+        logger.warn('[Chatbot] resolveDestinationAccount settings lookup failed:', e.message);
+    }
+
+    if (!matchedMethod) {
+        const base = [destBank, destNumber].filter(Boolean).join(' - ');
+        displayLabel = destName ? (base ? `${base} (${destName})` : destName) : (base || 'Transfer');
+        matchedMethod = displayLabel;
+    }
+
+    return {
+        paymentMethod: matchedMethod,
+        displayLabel,
+        destination: {
+            destination_bank: destBank,
+            destination_account: payload.destination_account ? String(payload.destination_account).trim() : destNumber,
+            destination_account_number: destNumber,
+            destination_name: payload.destination_name ? String(payload.destination_name).trim() : destName,
+            destination_account_name: destName,
+        },
+    };
+}
+
 /**
  * POST /payment-proof
  * Record payment proof from WhatsApp, return billing data for admin review.
@@ -1012,7 +1089,10 @@ router.post('/support', chatbotAuth, async (req, res) => {
  */
 router.post('/payment-proof', chatbotAuth, async (req, res) => {
     try {
-        const { phone, image_url, scanned_amount, scanned_bank, scanned_date, caption } = req.body;
+        const {
+            phone, image_url, scanned_amount, scanned_bank, scanned_date, caption,
+            destination_bank, destination_account, destination_account_number, destination_name, destination_account_name,
+        } = req.body;
         const phoneVariants = getPhoneVariants(phone);
         const cleanPhone = phoneVariants[0];
 
@@ -1031,22 +1111,23 @@ router.post('/payment-proof', chatbotAuth, async (req, res) => {
             });
         }
 
-        // Create transaction first (record everything)
-        const txResult = await query(
-            `INSERT INTO payment_transactions (
-                gateway, status, amount, net_amount, fee_amount,
-                is_manual_payment, proof_of_payment, manual_payment_details,
-                payment_method, created_at
-             ) VALUES ('manual', 'pending_verification', $1, $1, 0, true, $2, $3, $4, NOW())
-             RETURNING id`,
-            [
-                scanned_amount || 0,
-                image_url,
-                JSON.stringify({ scanned_amount, scanned_bank, scanned_date, caption, sender_phone: cleanPhone, customer_id: null }),
-                scanned_bank || 'Transfer',
-            ]
-        );
-        const txId = txResult.rows[0].id;
+        const resolvedDest = resolveDestinationAccount({
+            destination_bank,
+            destination_account,
+            destination_account_number,
+            destination_name,
+            destination_account_name,
+        });
+        const initialMethod = resolvedDest?.paymentMethod || scanned_bank || 'Transfer';
+        const baseDetails = {
+            scanned_amount,
+            scanned_bank,
+            scanned_date,
+            caption,
+            sender_phone: cleanPhone,
+            customer_id: null,
+            ...(resolvedDest?.destination || {}),
+        };
 
         // Lookup customer by phone (try both `0` and `62` prefixes)
         const customer = await getOne(
@@ -1054,6 +1135,43 @@ router.post('/payment-proof', chatbotAuth, async (req, res) => {
         );
 
         if (!customer) {
+            // Check if pending proof with same image_url already exists (e.g., agent corrected destination)
+            const existingByImage = await getOne(`
+                SELECT id, manual_payment_details, payment_method
+                FROM payment_transactions
+                WHERE proof_of_payment = $1
+                  AND status = 'pending_verification'
+                  AND gateway = 'manual'
+                ORDER BY id DESC LIMIT 1
+            `, [image_url]);
+
+            let txId;
+            if (existingByImage) {
+                const prevDetails = typeof existingByImage.manual_payment_details === 'string'
+                    ? JSON.parse(existingByImage.manual_payment_details)
+                    : (existingByImage.manual_payment_details || {});
+                const mergedDetails = { ...prevDetails, ...baseDetails };
+                const nextMethod = resolvedDest?.paymentMethod || existingByImage.payment_method || initialMethod;
+                await query(
+                    `UPDATE payment_transactions
+                     SET amount = $1, net_amount = $1, manual_payment_details = $2, payment_method = $3, updated_at = NOW()
+                     WHERE id = $4`,
+                    [parsedAmount, JSON.stringify(mergedDetails), nextMethod, existingByImage.id]
+                );
+                txId = existingByImage.id;
+            } else {
+                const txResult = await query(
+                    `INSERT INTO payment_transactions (
+                        gateway, status, amount, net_amount, fee_amount,
+                        is_manual_payment, proof_of_payment, manual_payment_details,
+                        payment_method, created_at
+                     ) VALUES ('manual', 'pending_verification', $1, $1, 0, true, $2, $3, $4, NOW())
+                     RETURNING id`,
+                    [parsedAmount, image_url, JSON.stringify(baseDetails), initialMethod]
+                );
+                txId = txResult.rows[0].id;
+            }
+
             const { verification } = buildPaymentProofVerification({
                 customer: null,
                 scannedAmount: parsedAmount,
@@ -1066,6 +1184,7 @@ router.post('/payment-proof', chatbotAuth, async (req, res) => {
                 verification,
                 billing: null,
                 scanned: { amount: scanned_amount, bank: scanned_bank, date: scanned_date },
+                destination: resolvedDest?.destination || null,
             });
         }
 
@@ -1077,20 +1196,41 @@ router.post('/payment-proof', chatbotAuth, async (req, res) => {
 
         // Check if customer already has pending_verification transaction
         const existingTx = await getOne(`
-            SELECT pt.id, i.invoice_number
+            SELECT pt.id, pt.payment_method, pt.manual_payment_details, pt.proof_of_payment, i.invoice_number
             FROM payment_transactions pt
             JOIN invoices i ON pt.invoice_id = i.id
             WHERE i.customer_id = $1
               AND pt.status = 'pending_verification'
               AND pt.gateway = 'manual'
               AND pt.proof_of_payment IS NOT NULL
-              AND pt.id != $2
+            ORDER BY pt.id DESC
             LIMIT 1
-        `, [customer.id, txId]);
+        `, [customer.id]);
+
         if (existingTx) {
-            // Delete the duplicate transaction we just created
-            await query('DELETE FROM payment_transactions WHERE id = $1', [txId]);
-            logger.info(`[Chatbot] Duplicate payment-proof blocked, using existing #${existingTx.id} for ${customer.name}`);
+            const prevDetails = typeof existingTx.manual_payment_details === 'string'
+                ? JSON.parse(existingTx.manual_payment_details)
+                : (existingTx.manual_payment_details || {});
+            const mergedDetails = {
+                ...prevDetails,
+                ...baseDetails,
+                customer_id: customer.id,
+            };
+            const updatedMethod = resolvedDest?.paymentMethod || existingTx.payment_method || initialMethod;
+
+            await query(
+                `UPDATE payment_transactions
+                 SET amount = $1,
+                     net_amount = $1,
+                     proof_of_payment = COALESCE($2, proof_of_payment),
+                     manual_payment_details = $3,
+                     payment_method = $4,
+                     updated_at = NOW()
+                 WHERE id = $5`,
+                [parsedAmount, image_url || null, JSON.stringify(mergedDetails), updatedMethod, existingTx.id]
+            );
+
+            logger.info(`[Chatbot] Updated existing pending payment-proof #${existingTx.id} for ${customer.name} (method: ${updatedMethod})`);
             return res.json({
                 success: true,
                 transaction_id: existingTx.id,
@@ -1100,19 +1240,26 @@ router.post('/payment-proof', chatbotAuth, async (req, res) => {
                 verification,
                 billing,
                 scanned: { amount: scanned_amount, bank: scanned_bank, date: scanned_date },
-                message: `Bukti bayar sebelumnya masih diproses (Invoice ${existingTx.invoice_number})`,
+                destination: resolvedDest?.destination || null,
+                message: `Bukti bayar sebelumnya diperbarui (Invoice ${existingTx.invoice_number})`,
             });
         }
 
-        // Update transaction with customer_id + link to matched (or first unpaid) invoice
+        // Create new transaction with customer_id + link to matched (or first unpaid) invoice
         const linkedInvoiceId = matchedInvoice?.id || (billing.invoices.length > 0 ? billing.invoices[0].id : null);
-        const details = { scanned_amount, scanned_bank, scanned_date, caption, sender_phone: cleanPhone, customer_id: customer.id };
-        await query(
-            'UPDATE payment_transactions SET manual_payment_details = $1, invoice_id = $2 WHERE id = $3',
-            [JSON.stringify(details), linkedInvoiceId, txId]
+        const details = { ...baseDetails, customer_id: customer.id };
+        const txResult = await query(
+            `INSERT INTO payment_transactions (
+                gateway, status, amount, net_amount, fee_amount,
+                is_manual_payment, proof_of_payment, manual_payment_details,
+                payment_method, invoice_id, created_at
+             ) VALUES ('manual', 'pending_verification', $1, $1, 0, true, $2, $3, $4, $5, NOW())
+             RETURNING id`,
+            [parsedAmount, image_url, JSON.stringify(details), initialMethod, linkedInvoiceId]
         );
+        const txId = txResult.rows[0].id;
 
-        logger.info(`[Chatbot] Payment proof #${txId} recorded for ${customer.name} (verification: ${verification.status})`);
+        logger.info(`[Chatbot] Payment proof #${txId} recorded for ${customer.name} (verification: ${verification.status}, method: ${initialMethod})`);
 
         return res.json({
             success: true,
@@ -1122,6 +1269,7 @@ router.post('/payment-proof', chatbotAuth, async (req, res) => {
             verification,
             billing,
             scanned: { amount: scanned_amount, bank: scanned_bank, date: scanned_date },
+            destination: resolvedDest?.destination || null,
         });
     } catch (error) {
         logger.error('[Chatbot] Payment proof error:', error);
@@ -1201,7 +1349,16 @@ router.post('/payment-proof/:id/assign-customer', chatbotAuth, async (req, res) 
  */
 router.post('/approve-payment', chatbotAuth, async (req, res) => {
     try {
-        const { transaction_id, verified_by } = req.body;
+        const {
+            transaction_id,
+            verified_by,
+            service_number,
+            destination_bank,
+            destination_account,
+            destination_account_number,
+            destination_name,
+            destination_account_name,
+        } = req.body;
 
         if (!transaction_id) {
             return res.json({ success: false, message: 'transaction_id is required' });
@@ -1240,23 +1397,56 @@ router.post('/approve-payment', chatbotAuth, async (req, res) => {
             return res.json({ success: false, message: 'Customer tidak ditemukan' });
         }
 
-        // 3. Get invoice linked to transaction (set during payment-proof or assign-customer)
-        if (!tx.invoice_id) {
+        // 3. Get invoice linked to transaction (or match by service_number if provided)
+        let targetInvoiceId = tx.invoice_id;
+        if (service_number) {
+            const svcInv = await getOne(
+                `SELECT id FROM invoices
+                 WHERE customer_id = $1 AND service_number = $2 AND status IN ('unpaid', 'suspended', 'sent', 'overdue', 'draft')
+                 ORDER BY due_date ASC LIMIT 1`,
+                [customerId, String(service_number).trim()]
+            );
+            if (svcInv && svcInv.id !== targetInvoiceId) {
+                targetInvoiceId = svcInv.id;
+                await query('UPDATE payment_transactions SET invoice_id = $1, updated_at = NOW() WHERE id = $2', [targetInvoiceId, transaction_id]);
+            }
+        }
+
+        if (!targetInvoiceId) {
             logger.warn(`[Chatbot] Approve #${transaction_id} failed: no invoice_id linked`);
             return res.json({ success: false, message: 'Invoice belum di-link ke transaksi ini' });
         }
 
         const invoice = await getOne(
             'SELECT id, invoice_number, amount, status FROM invoices WHERE id = $1',
-            [tx.invoice_id]
+            [targetInvoiceId]
         );
         if (!invoice) {
-            logger.warn(`[Chatbot] Approve #${transaction_id} failed: invoice ${tx.invoice_id} not found, marking failed`);
+            logger.warn(`[Chatbot] Approve #${transaction_id} failed: invoice ${targetInvoiceId} not found, marking failed`);
             await query(
                 `UPDATE payment_transactions SET status = 'failed', verification_notes = 'Invoice not found', updated_at = NOW() WHERE id = $1`,
                 [transaction_id]
             );
             return res.json({ success: false, message: 'Invoice tidak ditemukan' });
+        }
+
+        // Resolve destination bank/account (prefer payload from approve-payment, fallback to stored details, then tx.payment_method)
+        const resolvedFromReq = resolveDestinationAccount({
+            destination_bank,
+            destination_account,
+            destination_account_number,
+            destination_name,
+            destination_account_name,
+        });
+        const resolvedFromDetails = resolvedFromReq || resolveDestinationAccount(details);
+        const finalPaymentMethod = resolvedFromDetails?.paymentMethod || tx.payment_method || 'Transfer';
+
+        if (resolvedFromReq) {
+            const updatedDetails = { ...details, ...resolvedFromReq.destination };
+            await query(
+                `UPDATE payment_transactions SET payment_method = $1, manual_payment_details = $2, updated_at = NOW() WHERE id = $3`,
+                [finalPaymentMethod, JSON.stringify(updatedDetails), transaction_id]
+            );
         }
 
         // Lookup admin username for notes
@@ -1274,9 +1464,9 @@ router.post('/approve-payment', chatbotAuth, async (req, res) => {
         const paymentService = require('../../../services/payment-service');
         const result = await paymentService.processPaymentAfterVerification({
             transactionId: transaction_id,
-            invoiceId: tx.invoice_id,
+            invoiceId: targetInvoiceId,
             amount: finalPayAmount,
-            paymentMethod: tx.payment_method || 'Transfer',
+            paymentMethod: finalPaymentMethod,
             paymentDate: new Date(),
             customerId: customerId,
             customerName: customer.name,
