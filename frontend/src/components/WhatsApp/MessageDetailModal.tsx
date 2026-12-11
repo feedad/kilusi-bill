@@ -62,7 +62,8 @@ export default function MessageDetailModal({ isOpen, onClose, message, onResend 
     setResendResult(null);
 
     try {
-      await onResend(message.message_id, isEditing && newPhoneNumber ? newPhoneNumber : undefined);
+      const targetId = message.message_id || String(message.id);
+      await onResend(targetId, isEditing && newPhoneNumber ? newPhoneNumber : undefined);
 
       setResendResult({
         success: true,

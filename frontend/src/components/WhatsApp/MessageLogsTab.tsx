@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Badge } from '@/components/ui/badge'
 import { History, Search, Filter, Calendar, Download, RefreshCw, ChevronLeft, ChevronRight, MessageSquare, CheckCircle, XCircle, Clock, Eye } from 'lucide-react'
 import { CONFIG } from '@/lib/config'
+import { adminApi } from '@/lib/api-clients'
 import MessageDetailModal from './MessageDetailModal'
 
 interface MessageLog {
@@ -84,8 +85,8 @@ export default function MessageLogsTab() {
 
   const fetchStatistics = async () => {
     try {
-      const response = await fetch(`${CONFIG.API_BASE_URL}/api/v1/omnichat-logs/logs/statistics`)
-      const data = await response.json()
+      const response = await adminApi.get('/api/v1/omnichat-logs/logs/statistics')
+      const data = response.data
 
       if (data.success) {
         setStats(data.data)
@@ -157,11 +158,11 @@ export default function MessageLogsTab() {
     try {
       // Use internal ID if available, otherwise try message ID endpoint
       const url = internalId
-        ? `${CONFIG.API_BASE_URL}/api/v1/omnichat-logs/logs/${internalId}`
-        : `${CONFIG.API_BASE_URL}/api/v1/omnichat-logs/logs/message/${messageId}`
+        ? `/api/v1/omnichat-logs/logs/${internalId}`
+        : `/api/v1/omnichat-logs/logs/message/${messageId}`
 
-      const response = await fetch(url)
-      const data = await response.json()
+      const response = await adminApi.get(url)
+      const data = response.data
 
       if (data.success) {
         return data.data
@@ -212,13 +213,11 @@ export default function MessageLogsTab() {
   // Handle resend message
   const handleResend = async (messageId: string, newPhoneNumber?: string) => {
     try {
-      const response = await fetch(`${CONFIG.API_BASE_URL}/api/v1/omnichat-logs/logs/${messageId}/resend`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newPhoneNumber ? { phone_number: newPhoneNumber } : {})
-      })
-
-      const data = await response.json()
+      const response = await adminApi.post(
+        `/api/v1/omnichat-logs/logs/${messageId}/resend`,
+        newPhoneNumber ? { phone_number: newPhoneNumber } : {}
+      )
+      const data = response.data
 
       if (!data.success) {
         throw new Error(data.message || 'Gagal mengirim pesan')
@@ -230,7 +229,8 @@ export default function MessageLogsTab() {
 
       return data
     } catch (error: any) {
-      throw error
+      const errMsg = error?.response?.data?.message || error?.message || 'Gagal mengirim pesan'
+      throw new Error(errMsg)
     }
   }
 

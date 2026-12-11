@@ -214,8 +214,13 @@ router.post('/logs/:messageId/resend', async (req, res) => {
 
         logger.info('[OmnichatLogs] Resending message', { messageId, phone_number });
 
-        // Get the original message
-        const message = await messageLogger.getByMessageId(messageId);
+        // Get the original message (by WhatsApp message_id or internal numeric id)
+        let message = messageId && messageId !== 'null'
+            ? await messageLogger.getByMessageId(messageId)
+            : null;
+        if (!message && /^\d+$/.test(String(messageId))) {
+            message = await messageLogger.getById(parseInt(messageId, 10));
+        }
 
         if (!message) {
             return res.status(404).json({

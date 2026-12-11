@@ -347,15 +347,11 @@ export default function OmnichatDashboard({ onNavigate, customerStats, allMessag
           message={selectedMessage}
           onResend={async (messageId: string, newPhoneNumber?: string) => {
             try {
-              const response = await fetch(`${CONFIG.API_BASE_URL}/api/v1/omnichat-logs/logs/${messageId}/resend`, {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  'Authorization': `Bearer ${localStorage.getItem('token')}`
-                },
-                body: JSON.stringify(newPhoneNumber ? { phone_number: newPhoneNumber } : {})
-              })
-              const data = await response.json()
+              const response = await adminApi.post(
+                `/api/v1/omnichat-logs/logs/${messageId}/resend`,
+                newPhoneNumber ? { phone_number: newPhoneNumber } : {}
+              )
+              const data = response.data
 
               if (!data.success) {
                 throw new Error(data.message || 'Gagal mengirim pesan')
@@ -365,7 +361,8 @@ export default function OmnichatDashboard({ onNavigate, customerStats, allMessag
               fetchMessages()
               return data
             } catch (error: any) {
-              throw error
+              const errMsg = error?.response?.data?.message || error?.message || 'Gagal mengirim pesan'
+              throw new Error(errMsg)
             }
           }}
         />
