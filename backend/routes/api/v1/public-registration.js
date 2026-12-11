@@ -72,46 +72,49 @@ router.post('/register', async (req, res) => {
             }
         }
 
-        // 4. Send Notification to Admin (Telegram & Dashboard)
-        try {
-            const TelegramService = require('../../../services/telegram-service');
-            await TelegramService.sendNewRegistrationNotification(customer);
-        } catch (notifError) {
-            logger.error(`Failed to send new registration notification: ${notifError.message}`);
-        }
+        // 4-6. Kirim notifikasi di background (Telegram, WA customer, WA admin/mitra)
+        //      Supaya response HTTP tidak menunggu pengiriman notifikasi yang bisa
+        //      lambat (Baileys/Omnichat hingga menit) — sebelumnya ini membuat
+        //      form pendaftaran terasa "stuck" padahal data sudah tersimpan.
+        setImmediate(async () => {
+            try {
+                const TelegramService = require('../../../services/telegram-service');
+                await TelegramService.sendNewRegistrationNotification(customer);
+            } catch (notifError) {
+                logger.error(`Failed to send new registration notification: ${notifError.message}`);
+            }
 
-        // 5. Send WhatsApp notification to customer
-        try {
-            const whatsappNotifications = require('../../../config/whatsapp-notifications');
-            const packageData = data.package_id ? await getPackageData(data.package_id) : null;
-            await whatsappNotifications.sendRegistrationSubmittedNotification(
-                customer.phone,
-                {
-                    customer_name: customer.name,
-                    package_name: packageData?.name || 'Paket dipilih',
-                    registration_date: new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })
-                }
-            );
-        } catch (notifError) {
-            logger.error(`Failed to send WhatsApp registration notification: ${notifError.message}`);
-        }
+            try {
+                const whatsappNotifications = require('../../../config/whatsapp-notifications');
+                const packageData = data.package_id ? await getPackageData(data.package_id) : null;
+                await whatsappNotifications.sendRegistrationSubmittedNotification(
+                    customer.phone,
+                    {
+                        customer_name: customer.name,
+                        package_name: packageData?.name || 'Paket dipilih',
+                        registration_date: new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })
+                    }
+                );
+            } catch (notifError) {
+                logger.error(`Failed to send WhatsApp registration notification: ${notifError.message}`);
+            }
 
-        // 6. Send admin notification about new registration
-        try {
-            const whatsappNotifications = require('../../../config/whatsapp-notifications');
-            const packageData = data.package_id ? await getPackageData(data.package_id) : null;
-            await whatsappNotifications.notifyAdminsNewRegistration({
-                customerName: customer.name,
-                customerPhone: customer.phone,
-                customerEmail: customer.email,
-                address: customer.address || data.address,
-                packageName: packageData?.name || null,
-                registrationDate: new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })
-            });
-            logger.info(`Admins notified about new registration from ${customer.name}`);
-        } catch (notifError) {
-            logger.error(`Failed to send admin notification for registration:`, notifError.message);
-        }
+            try {
+                const whatsappNotifications = require('../../../config/whatsapp-notifications');
+                const packageData = data.package_id ? await getPackageData(data.package_id) : null;
+                await whatsappNotifications.notifyAdminsNewRegistration({
+                    customerName: customer.name,
+                    customerPhone: customer.phone,
+                    customerEmail: customer.email,
+                    address: customer.address || data.address,
+                    packageName: packageData?.name || null,
+                    registrationDate: new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })
+                });
+                logger.info(`Admins notified about new registration from ${customer.name}`);
+            } catch (notifError) {
+                logger.error(`Failed to send admin notification for registration:`, notifError.message);
+            }
+        });
 
         res.status(201).json({
             success: true,

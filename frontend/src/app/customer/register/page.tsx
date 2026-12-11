@@ -320,6 +320,8 @@ export default function RegisterPage() {
                             <div className="h-[250px] rounded-md overflow-hidden border border-slate-300 dark:border-slate-600">
                                 <CoordinateMap
                                     address={formData.address}
+                                    latitude={coordinates?.lat}
+                                    longitude={coordinates?.lng}
                                     onCoordinatesChange={(lat, lng) => setCoordinates({ lat, lng })}
                                 />
                             </div>
