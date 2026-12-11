@@ -54,13 +54,13 @@ interface BillingRecord {
   suspension_time?: string
 }
 
-const formatDate = (d: string | null) => {
+const formatDate = (d: string | null | undefined) => {
   if (!d) return '-'
   const dt = new Date(d)
   return dt.toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric' })
 }
 
-const formatDateTime = (d: string | null) => {
+const formatDateTime = (d: string | null | undefined) => {
   if (!d) return '-'
   const dt = new Date(d)
   return dt.toLocaleString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
@@ -301,7 +301,7 @@ export default function BillingPage() {
         inv.unique_code != null ? String(inv.unique_code).padStart(3, '0') : '',
         inv.amount_with_code || inv.total || inv.amount, (inv.notes || '').slice(0, 50)
       ])
-      const csvContent = '\uFEFF' + [headers, ...rows].map(r => r.map(c => typeof c === 'string' && c.includes(',') ? `"${c}"` : c).join(',')).join('\n')
+      const csvContent = '\uFEFF' + [headers, ...rows].map(r => r.map((c: unknown) => typeof c === 'string' && c.includes(',') ? `"${c}"` : c).join(',')).join('\n')
       const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
       const link = document.createElement('a'); link.href = URL.createObjectURL(blob)
       const d = new Date(); const pad = (n: number) => String(n).padStart(2, '0')
@@ -327,8 +327,9 @@ export default function BillingPage() {
         inv.unique_code != null ? String(inv.unique_code).padStart(3, '0') : '',
         inv.amount_with_code || inv.total || inv.amount, (inv.notes || '').slice(0, 50)
       ])
-      const csvContent = '\uFEFF' + [headers, ...rows].map(r => r.map(c => typeof c === 'string' && c.includes(',') ? `"${c}"` : c).join(',')).join('\n')
+      const csvContent = '\uFEFF' + [headers, ...rows].map(r => r.map((c: unknown) => typeof c === 'string' && c.includes(',') ? `"${c}"` : c).join(',')).join('\n')
       const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
+      const link = document.createElement('a'); link.href = URL.createObjectURL(blob)
       const d = new Date(); const pad = (n: number) => String(n).padStart(2, '0')
       link.download = `invoice-lunas-${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}.csv`; link.click()
       toast.success('Export berhasil')
@@ -471,9 +472,10 @@ export default function BillingPage() {
               {/* Row 1: Action buttons */}
               <div className="flex items-center gap-2 flex-wrap">
                 <Button size="sm" variant="outline" onClick={() => {
-                  if (selectedIds.size === 0) { toast.error('Pilih invoice dulu'); return }
+                  const firstId = Array.from(selectedIds)[0]
+                  if (!firstId) { toast.error('Pilih invoice dulu'); return }
                   if (selectedIds.size > 1) { toast.error('Pilih 1 invoice saja'); return }
-                  openPayModal([...selectedIds][0])
+                  openPayModal(firstId)
                 }}>
                   <Wallet className="h-4 w-4 mr-1" />BAYAR
                 </Button>
@@ -563,7 +565,7 @@ export default function BillingPage() {
                         <td className="p-3 text-xs">{formatDate(record.created_at)}</td>
                         <td className={`p-3 text-xs ${effectiveStatus === 'suspended' ? 'text-red-500 font-medium' : ''}`}>{formatDate(record.due_date)}</td>
                         <td className="p-3 text-right font-mono text-xs">{formatCurrency(record.amount)}</td>
-                       <td className="p-3 text-right text-xs text-green-600">{record.diskon > 0 ? formatCurrency(record.diskon) : '0'}</td>
+                       <td className="p-3 text-right text-xs text-green-600">{(record.diskon || 0) > 0 ? formatCurrency(record.diskon) : '0'}</td>
                        <td className="p-3 text-right font-mono text-xs text-blue-600">{record.unique_code != null ? String(record.unique_code).padStart(3, '0') : '-'}</td>
                         <td className="p-3 text-right font-medium text-xs">{formatCurrency(record.payment_source === 'autopay' ? (record.amount_with_code || record.total || record.amount) : (record.payment_source === 'tripay' ? ((record.total || record.amount) + (record.adm || 0)) : (record.total || record.amount)))}</td>
                         <td className="p-3 text-xs max-w-[100px] truncate" title={record.notes || ''}>{record.notes?.slice(0, 25) || '-'}</td>
@@ -700,7 +702,7 @@ export default function BillingPage() {
                       <td className="p-3 text-xs">{record.cabar || (record.payment_source === 'tripay' ? 'TRIPAY' : record.payment_source === 'autopay' ? 'AUTOPAY' : 'TRANSFER')}</td>
                       <td className="p-3 text-xs">{record.payment_method_display || record.payment_method || '-'}</td>
                       <td className="p-3 text-right font-mono text-xs">{formatCurrency(record.amount)}</td>
-                      <td className="p-3 text-right text-xs text-green-600">{record.diskon > 0 ? formatCurrency(record.diskon) : '0'}</td>
+                      <td className="p-3 text-right text-xs text-green-600">{(record.diskon || 0) > 0 ? formatCurrency(record.diskon) : '0'}</td>
                        <td className="p-3 text-right text-xs">{formatCurrency(record.adm || record.payment_fee_amount || 0)}</td>
                        <td className="p-3 text-right font-mono text-xs text-blue-600">{record.payment_source === 'autopay' ? String(record.unique_code || 0).padStart(3, '0') : '-'}</td>
                        <td className="p-3 text-right font-medium text-xs">{formatCurrency(record.payment_source === 'autopay' ? (record.amount_with_code || record.total || record.amount) : (record.payment_source === 'tripay' ? ((record.total || record.amount) + (record.adm || 0)) : (record.total || record.amount)))}</td>
@@ -782,8 +784,8 @@ export default function BillingPage() {
                 <div className="flex justify-between"><span className="text-muted-foreground">Tgl Terbit:</span><span>{formatDate(sel.created_at)}</span></div>
                 <div className="flex justify-between"><span className="text-muted-foreground">Jatuh Tempo:</span><span className={(() => { const d = new Date(sel.due_date); d.setHours(0,0,0,0); const t = new Date(); t.setHours(0,0,0,0); return sel.due_date && d < t ? 'text-red-500 font-medium' : '' })()}>{formatDate(sel.due_date)}</span></div>
                 <div className="flex justify-between"><span className="text-muted-foreground">Subtotal:</span><span className="font-mono">{formatCurrency(sel.amount)}</span></div>
-                <div className="flex justify-between"><span className="text-muted-foreground">Diskon:</span><span className={sel.diskon > 0 ? 'text-green-600' : ''}>{sel.diskon > 0 ? formatCurrency(sel.diskon) : '0'}</span></div>
-                <div className="flex justify-between">{sel.diskon > 0 && <><span className="text-muted-foreground">Diskon:</span><span className="text-green-600">{formatCurrency(sel.diskon)}</span></>}</div>
+                <div className="flex justify-between"><span className="text-muted-foreground">Diskon:</span><span className={(sel.diskon || 0) > 0 ? 'text-green-600' : ''}>{(sel.diskon || 0) > 0 ? formatCurrency(sel.diskon) : '0'}</span></div>
+                <div className="flex justify-between">{(sel.diskon || 0) > 0 && <><span className="text-muted-foreground">Diskon:</span><span className="text-green-600">{formatCurrency(sel.diskon)}</span></>}</div>
                 <div className="flex justify-between font-bold"><span>Total:</span><span className="font-mono">{formatCurrency(sel.payment_source === 'autopay' ? (sel.amount_with_code || sel.total || sel.amount) : (sel.total || sel.amount))}</span></div>
                 {sel.payment_source === 'autopay' && sel.unique_code != null && (
                   <>

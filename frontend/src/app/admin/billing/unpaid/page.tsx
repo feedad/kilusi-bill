@@ -43,7 +43,7 @@ interface BillingRecord {
   sent_at?: string
 }
 
-const formatDate = (d: string | null) => {
+const formatDate = (d: string | null | undefined) => {
   if (!d) return '-'
   return new Date(d).toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric' })
 }
@@ -180,7 +180,7 @@ export default function UnpaidBillingPage() {
         inv.unique_code != null ? String(inv.unique_code).padStart(3, '0') : '',
         inv.amount_with_code || inv.total || inv.amount, (inv.notes || '').slice(0, 50)
       ])
-      const csvContent = '\uFEFF' + [headers, ...rows].map(r => r.map(c => typeof c === 'string' && c.includes(',') ? `"${c}"` : c).join(',')).join('\n')
+      const csvContent = '\uFEFF' + [headers, ...rows].map(r => r.map((c: unknown) => typeof c === 'string' && c.includes(',') ? `"${c}"` : c).join(',')).join('\n')
       const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
       const link = document.createElement('a'); link.href = URL.createObjectURL(blob)
       const d = new Date(); const pad = (n: number) => String(n).padStart(2, '0')
@@ -241,8 +241,8 @@ export default function UnpaidBillingPage() {
             <Button size="sm" variant="outline" onClick={() => {
               if (selectedIds.size === 0) { toast.error('Pilih invoice dulu'); return }
               if (selectedIds.size > 1) { toast.error('Pilih 1 invoice saja'); return }
-              const id = [...selectedIds][0]; const r = records.find(x => x.id === id)
-              if (!r) return; setSelectedId(id); const d = new Date(); const pad = (n) => String(n).padStart(2, '0')
+              const id = Array.from(selectedIds)[0]; const r = records.find((x: any) => x.id === id)
+              if (!r) return; setSelectedId(id); const d = new Date(); const pad = (n: number) => String(n).padStart(2, '0')
               setPayForm({ amount: r.total || r.amount, payment_method: '', payment_date: `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`, notes: '' }); setShowPayModal(true)
             }}>
               <Wallet className="h-4 w-4 mr-1" />BAYAR
@@ -319,7 +319,7 @@ export default function UnpaidBillingPage() {
                     <td className="p-3 text-xs">{formatDate(record.created_at)}</td>
                     <td className="p-3 text-xs">{formatDate(record.due_date)}</td>
                     <td className="p-3 text-right font-mono text-xs">{formatCurrency(record.amount)}</td>
-                    <td className="p-3 text-right text-xs text-green-600">{record.diskon > 0 ? formatCurrency(record.diskon) : '0'}</td>
+                    <td className="p-3 text-right text-xs text-green-600">{(record.diskon || 0) > 0 ? formatCurrency(record.diskon) : '0'}</td>
                     <td className="p-3 text-right font-mono text-xs text-blue-600">{record.unique_code != null ? String(record.unique_code).padStart(3, '0') : '-'}</td>
                     <td className="p-3 text-right font-medium text-xs">{formatCurrency(record.amount_with_code || record.total || record.amount)}</td>
                     <td className="p-3 text-xs max-w-[120px] truncate" title={record.notes}>{record.notes?.slice(0, 30) || '-'}</td>
@@ -397,7 +397,7 @@ export default function UnpaidBillingPage() {
                 {k:'Mitra',v:sel.mitra||'-'},
                 {k:'Kategori',v:sel.kategori||'OTOMATIS'},
                 {k:'Subtotal',v:formatCurrency(sel.amount)},
-                {k:'Diskon',v:sel.diskon>0?formatCurrency(sel.diskon):'0'},
+                {k:'Diskon',v:(sel.diskon||0)>0?formatCurrency(sel.diskon):'0'},
                 ...(sel.unique_code != null ? [
                   {k:'Kode Unik',v:<span className="font-mono text-blue-600">{String(sel.unique_code).padStart(3, '0')}</span>},
                   {k:'Total Transfer',v:<span className="font-mono font-bold">{formatCurrency(sel.amount_with_code || sel.amount)}</span>}

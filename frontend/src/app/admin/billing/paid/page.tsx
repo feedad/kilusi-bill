@@ -47,12 +47,12 @@ interface BillingRecord {
   notes?: string
 }
 
-const formatDate = (d: string | null) => {
+const formatDate = (d: string | null | undefined) => {
   if (!d) return '-'
   return new Date(d).toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric' })
 }
 
-const formatDateTime = (d: string | null) => {
+const formatDateTime = (d: string | null | undefined) => {
   if (!d) return '-'
   const dt = new Date(d)
   return dt.toLocaleDateString('id-ID', { hour: '2-digit', minute: '2-digit' })
@@ -128,7 +128,7 @@ export default function PaidBillingPage() {
         inv.unique_code != null ? String(inv.unique_code).padStart(3, '0') : '',
         inv.amount_with_code || inv.total || inv.amount, (inv.notes || '').slice(0, 50)
       ])
-      const csvContent = '\uFEFF' + [headers, ...rows].map(r => r.map(c => typeof c === 'string' && c.includes(',') ? `"${c}"` : c).join(',')).join('\n')
+      const csvContent = '\uFEFF' + [headers, ...rows].map(r => r.map((c: unknown) => typeof c === 'string' && c.includes(',') ? `"${c}"` : c).join(',')).join('\n')
       const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
       const link = document.createElement('a'); link.href = URL.createObjectURL(blob)
       const d = new Date(); const pad = (n: number) => String(n).padStart(2, '0')
@@ -254,7 +254,7 @@ export default function PaidBillingPage() {
                   <td className="p-3 text-xs">{record.payment_source === 'tripay' ? 'TRIPAY' : 'TRANSFER'}</td>
                   <td className="p-3 text-xs">{record.payment_method_display || record.payment_method || '-'}</td>
                   <td className="p-3 text-right font-mono text-xs">{formatCurrency(record.amount)}</td>
-                  <td className="p-3 text-right text-xs text-green-600">{record.diskon > 0 ? formatCurrency(record.diskon) : '0'}</td>
+                  <td className="p-3 text-right text-xs text-green-600">{(record.diskon || 0) > 0 ? formatCurrency(record.diskon) : '0'}</td>
                   <td className="p-3 text-right text-xs">{formatCurrency(record.adm || record.payment_fee_amount || 0)}</td>
                   <td className="p-3 text-right font-mono text-xs text-blue-600">{record.unique_code != null ? String(record.unique_code).padStart(3, '0') : '-'}</td>
                   <td className="p-3 text-right font-medium text-xs">{formatCurrency(record.amount_with_code || record.total || record.amount)}</td>
@@ -298,7 +298,7 @@ export default function PaidBillingPage() {
                 {k:'CABAR',v:selectedRecord.payment_source==='tripay'?'TRIPAY':'TRANSFER'},
                 {k:'Channel',v:selectedRecord.payment_method_display||selectedRecord.payment_method||'-'},
                 {k:'Subtotal',v:formatCurrency(selectedRecord.amount)},
-                {k:'Diskon',v:selectedRecord.diskon>0?formatCurrency(selectedRecord.diskon):'0'},
+                {k:'Diskon',v:(selectedRecord.diskon||0)>0?formatCurrency(selectedRecord.diskon):'0'},
                 {k:'ADM',v:formatCurrency(selectedRecord.adm||selectedRecord.payment_fee_amount||0)},
                 ...(selectedRecord.unique_code != null ? [
                   {k:'Kode Unik',v:<span className="font-mono text-blue-600">{String(selectedRecord.unique_code).padStart(3, '0')}</span>},

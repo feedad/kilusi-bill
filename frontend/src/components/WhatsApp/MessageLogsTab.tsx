@@ -20,6 +20,10 @@ interface MessageLog {
   notification_type: string | null
   status: string
   created_at: string
+  sent_at?: string
+  delivered_at?: string
+  read_at?: string
+  error_message?: string
   message_content?: string
   message?: string  // API list returns 'message' field
 }
@@ -46,7 +50,7 @@ export default function MessageLogsTab() {
   const limit = 20
 
   // Modal states
-  const [selectedMessage, setSelectedMessage] = useState<MessageLog | null>(null)
+  const [selectedMessage, setSelectedMessage] = useState<any | null>(null)
   const [isModalOpen, setIsModalOpen] = useState(false)
 
   // Filters

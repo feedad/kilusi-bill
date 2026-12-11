@@ -7,14 +7,14 @@ interface MessageDetailModalProps {
   isOpen: boolean;
   onClose: () => void;
   message: {
-    id: string;
-    message_id: string;
+    id: string | number;
+    message_id: string | null;
     phone_number: string;
     customer_name?: string;
     message_type: string;
-    message_content: string;
+    message_content?: string;
     status: string;
-    sent_at: string;
+    sent_at?: string;
     delivered_at?: string;
     read_at?: string;
     error_message?: string;
@@ -211,7 +211,7 @@ export default function MessageDetailModal({ isOpen, onClose, message, onResend 
             <div className="flex items-start">
               <span className="w-32 text-sm font-medium text-gray-500 dark:text-gray-400">Kirim:</span>
               <span className="text-sm text-gray-900 dark:text-white">
-                {new Date(message.sent_at).toLocaleString('id-ID')}
+                {message.sent_at ? new Date(message.sent_at).toLocaleString('id-ID') : '-'}
               </span>
             </div>
 
